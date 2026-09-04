@@ -535,7 +535,7 @@ LoadDocument(path) {
         raw := ReadTextFile(full)
         text := StripHtml(raw)
     } else if (ext = "rtf") {
-        raw := ReadTextFile(full)
+        raw := Crypto_ReadDecryptedText(full)
         text := StripRtf(raw)
     } else {
         text := ReadTextFile(full)
@@ -649,7 +649,7 @@ VS_Load(path := "") {
     if !FileExist(p)
         return { items: [], docs: {} }
     try {
-        s := FileRead(p, "UTF-8")
+        s := Crypto_ReadDecryptedText(p)
         o := JSON.parse(s, false, false)
         if !o.HasOwnProp("items")
             o.items := []
@@ -695,10 +695,8 @@ VS_Save(store, path := "") {
         LogDebug("VS_Save: stringify start")
         s := JSON.stringify(store, 0, "  ")
         LogDebug("VS_Save: stringify ok len=" StrLen(s))
-        try FileDelete(p)
-        LogDebug("VS_Save: delete old ok or not present")
-        FileAppend(s, p, "UTF-8")
-        LogDebug("VS_Save: append ok")
+        Crypto_WriteEncryptedText(p, s)
+        LogDebug("VS_Save: write ok")
         return true
     } catch as e {
         LogDebug("VS_Save error")

@@ -25,12 +25,17 @@ Class RichEdit {
    ; Callback functions for RichEdit
    Static GetRTFCB := 0
    Static LoadRTFCB := 0
+   Static LoadMemCB := 0
+   Static LoadMemBuf := 0
+   Static LoadMemPos := 0
+   Static LoadMemSize := 0
    Static SubclassCB := 0
    ; Initialize the class on startup
    Static __New() {
       ; RichEdit.SubclassCB := CallbackCreate(RichEdit_SubclassProc)
       RichEdit.GetRTFCB := CallbackCreate(ObjBindMethod(RichEdit, "GetRTFProc"), , 4)
       RichEdit.LoadRTFCB := CallbackCreate(ObjBindMethod(RichEdit, "LoadRTFProc"), , 4)
+      RichEdit.LoadMemCB := CallbackCreate(ObjBindMethod(RichEdit, "LoadMemProc"), , 4)
       RichEdit.SubclassCB := CallbackCreate(ObjBindMethod(RichEdit, "SubclassProc"), , 6)
    }
    ; -------------------------------------------------------------------------------------------------------------------
@@ -51,6 +56,16 @@ Class RichEdit {
    ; -------------------------------------------------------------------------------------------------------------------
    Static LoadRTFProc(FileHandle, pbBuff, cb, pcb) { ; Callback procedure for LoadRTF
       Return !DllCall("ReadFile", "Ptr", FileHandle, "Ptr", pbBuff, "UInt", cb, "Ptr", pcb, "Ptr", 0)
+   }
+   ; -------------------------------------------------------------------------------------------------------------------
+   Static LoadMemProc(dwCookie, pbBuff, cb, pcb) { ; Callback procedure for LoadRTFFromMemory
+      remaining := RichEdit.LoadMemSize - RichEdit.LoadMemPos
+      toCopy := (cb < remaining) ? cb : remaining
+      If (toCopy > 0)
+         DllCall("RtlMoveMemory", "Ptr", pbBuff, "Ptr", RichEdit.LoadMemBuf.Ptr + RichEdit.LoadMemPos, "UPtr", toCopy)
+      NumPut("Int", toCopy, pcb)
+      RichEdit.LoadMemPos += toCopy
+      Return 0
    }
    ; -------------------------------------------------------------------------------------------------------------------
    Static SubclassProc(H, M, W, L, I, R) { ; RichEdit subclassproc
@@ -270,6 +285,23 @@ Class RichEdit {
       NumPut("UPtr", RichEdit.LoadRTFCB, ES, A_PtrSize + 4)    ; pfnCallback
       Result := SendMessage(0x0449, Flags, ES.Ptr, This.HWND)
       fileObj.Close()
+      Return Result
+   }
+   ; -------------------------------------------------------------------------------------------------------------------
+   LoadRTFFromString(Text, Selection := False) { ; Loads RTF content held in a string straight into the control (no disk file involved)
+      ; EM_STREAMIN = 0x0449
+      Flags := 0x4002 | (Selection ? 0x8000 : 0)
+      Cb := StrPut(Text, "UTF-8") - 1 ; byte length, excluding the null terminator
+      Buf := Buffer(Cb + 1)
+      StrPut(Text, Buf, "UTF-8")
+      RichEdit.LoadMemBuf := Buf
+      RichEdit.LoadMemSize := Cb
+      RichEdit.LoadMemPos := 0
+      ES := Buffer((A_PtrSize * 2) + 4, 0)                     ; EDITSTREAM structure
+      NumPut("UPtr", 0, ES)                                    ; dwCookie (unused)
+      NumPut("UPtr", RichEdit.LoadMemCB, ES, A_PtrSize + 4)    ; pfnCallback
+      Result := SendMessage(0x0449, Flags, ES.Ptr, This.HWND)
+      RichEdit.LoadMemBuf := 0
       Return Result
    }
    ; ===================================================================================================================

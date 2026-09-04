@@ -17,6 +17,9 @@ RefreshFileList() {
         return
     }
 
+    ; Lock any file that isn't locked yet (first run after enabling this, or a file dropped in from elsewhere)
+    Crypto_MigrateFolder(g_WorkingFolder)
+
     ; Clear existing items
     lvFiles.Delete()
 
@@ -58,7 +61,8 @@ OpenFileInViewer(fileName) {
 
     try {
         rtfContent.SetEventMask(["NONE"]) ; Temporarily disable CHANGE event
-        rtfContent.LoadFile(fullPath, "Open")
+        rtfText := Crypto_ReadDecryptedText(fullPath)
+        rtfContent.LoadRTFFromString(rtfText, False)
         rtfContent.ClearAllFormatting()
         rtfContent.SetFont({Size: 13, Name: "Calibri"})
         rtfContent.AutoURL(true) ; Re-enable URL auto-detection for normal document viewing (search results turn it off)
@@ -80,15 +84,37 @@ OpenFileInViewer(fileName) {
 
 OpenFileInExternalEditor(fileName) {
     global g_WorkingFolder
-    
+
     ; Remove the file icon prefix if present
     cleanedFileName := RegExReplace(fileName, "^📄\s", "")
 
     filePath := g_WorkingFolder . "\" . cleanedFileName . ".rtf"
 
-    
-    if (FileExist(filePath)) {
-        Run('wordpad.exe "' . filePath . '"')
+    if (!FileExist(filePath)) {
+        return
+    }
+
+    ; Files are locked on disk, so WordPad can't read them directly. Unlock a throwaway
+    ; copy in Temp just for this, and delete it again once WordPad closes.
+    try {
+        text := Crypto_ReadDecryptedText(filePath)
+        tempPath := A_Temp . "\TextReader_" . cleanedFileName . "_" . A_TickCount . ".rtf"
+        f := FileOpen(tempPath, "w")
+        f.Write(text)
+        f.Close()
+        pid := 0
+        Run('wordpad.exe "' . tempPath . '"', , , &pid)
+        SetTimer(WatchExternalEditorTemp.Bind(pid, tempPath), -1000)
+    } catch as e {
+        LogError("OpenFileInExternalEditor failed for " . filePath . ": " . e.Message)
+    }
+}
+
+WatchExternalEditorTemp(pid, tempPath) {
+    if ProcessExist(pid) {
+        SetTimer(WatchExternalEditorTemp.Bind(pid, tempPath), -1000)
+    } else {
+        try FileDelete(tempPath)
     }
 }
 
@@ -151,7 +177,7 @@ SaveCurrentFile() {
     filePath := g_WorkingFolder . "\" . g_CurrentFile . ".rtf"
     
     try {
-        rtfContent.SaveFile(filePath)
+        Crypto_WriteEncryptedText(filePath, rtfContent.GetRTF())
 		
 		if (g_isDirty)
 			IngestFileIntoVectorStore(filePath)

@@ -40,7 +40,7 @@ SearchAllFiles(searchText) {
     ; Search through all rtf files
     Loop Files, g_WorkingFolder . "\*.rtf" {
         try {
-            tempRe.LoadFile(A_LoopFileFullPath, "Open")
+            tempRe.LoadRTFFromString(Crypto_ReadDecryptedText(A_LoopFileFullPath), False)
             content := tempRe.GetText()
             matches := FindMatches(content, searchText, tempRe)
 
@@ -227,7 +227,7 @@ OpenSearchResultLink(fileName, lineNum := 0) {
             tempGui := Gui()
             tempRe := RichEdit(tempGui, "w1 h1")
             tempRe.WordWrap(false)
-            tempRe.LoadFile(fullPath, "Open")
+            tempRe.LoadRTFFromString(Crypto_ReadDecryptedText(fullPath), False)
 
             charIdx := tempRe.GetLineIndex(lineNum - 1)
             if (charIdx = -1) {

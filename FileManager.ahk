@@ -216,6 +216,53 @@ HandleIngestionResult(ok, path) {
     }
 }
 
+; Feeds every .rtf file in the working folder to the AI Chat index, one at a time.
+; One at a time matters: each file reads-then-writes the shared vector_store.json,
+; so running them in parallel would let one file's save overwrite another's.
+ReindexAllFiles() {
+    global g_WorkingFolder
+    if (g_WorkingFolder == "" || !DirExist(g_WorkingFolder)) {
+        MsgBox("No working folder is set.", "Re-index All Files", "48")
+        return
+    }
+    cfg := LoadConfig()
+    AIChatEnabled := cfg.Get("enabled", "0")
+    if !(AIChatEnabled = "true" || AIChatEnabled = "1") {
+        MsgBox("AI Chat is turned off in Settings.", "Re-index All Files", "48")
+        return
+    }
+    opts := { chunkSize: cfg.Get("chunkSize", "500"), overlap: cfg.Get("overlap", "100"), pad: cfg.Get("pad", "25") }
+
+    files := []
+    Loop Files, g_WorkingFolder . "\*.rtf"
+        files.Push(A_LoopFileFullPath)
+
+    if (files.Length == 0) {
+        MsgBox("No files found to index.", "Re-index All Files", "48")
+        return
+    }
+
+    state := { files: files, i: 0, total: files.Length, failed: 0, cfg: cfg, opts: opts }
+    __ReindexNext(state)
+}
+
+__ReindexNext(state) {
+    state.i += 1
+    if (state.i > state.total) {
+        MsgBox(state.total . " file(s) processed. " . (state.total - state.failed) . " indexed successfully.",
+            "Re-index All Files", "64")
+        return
+    }
+    path := state.files[state.i]
+    IngestFileProviderEmbeddingsAsync(path, state.cfg, state.opts, __ReindexDone.Bind(state))
+}
+
+__ReindexDone(state, ok) {
+    if !ok
+        state.failed += 1
+    __ReindexNext(state)
+}
+
 ShowFileContextMenu(fileName, x, y) {
     fileContextMenu := Menu()
     fileContextMenu.Add("Rename", (*) => RenameFile(fileName))

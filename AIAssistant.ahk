@@ -1307,7 +1307,66 @@ IngestFile(path, opts := unset) {
     }
 }
 
+; Gemini's batchEmbedContents rejects more than 100 requests in one call. Files that
+; chunk into more than that (large notes) must be sent as several smaller batches,
+; run one after another, with their results stitched back into a single response.
 EmbeddingsBatchGeminiAsync(cfg, inputTexts, callback) {
+    static MAX_BATCH := 100
+    if (inputTexts.Length <= MAX_BATCH) {
+        __EmbeddingsBatchGeminiPage(cfg, inputTexts, callback)
+        return
+    }
+    pages := []
+    i := 1
+    while (i <= inputTexts.Length) {
+        stop := Min(i + MAX_BATCH - 1, inputTexts.Length)
+        page := []
+        Loop stop - i + 1
+            page.Push(inputTexts[i + A_Index - 1])
+        pages.Push(page)
+        i := stop + 1
+    }
+    pageState := { pages: pages, idx: 0, allEmbeddings: [], cb: callback, cfg: cfg, failed: false }
+    __EmbeddingsBatchGeminiNextPage(pageState)
+}
+
+__EmbeddingsBatchGeminiNextPage(pageState) {
+    pageState.idx += 1
+    if (pageState.idx > pageState.pages.Length) {
+        combined := JSON.stringify({ embeddings: pageState.allEmbeddings }, 0, "  ")
+        ; Parens force a plain function call - "pageState.cb(...)" would otherwise be parsed
+        ; as a method call and silently pass pageState itself as a hidden extra argument.
+        (pageState.cb)(combined, pageState.failed ? 500 : 200, "")
+        return
+    }
+    __EmbeddingsBatchGeminiPage(pageState.cfg, pageState.pages[pageState.idx],
+        (txt, status, hdrs) => __EmbeddingsBatchGeminiPageDone(pageState, txt, status))
+}
+
+__EmbeddingsBatchGeminiPageDone(pageState, txt, status) {
+    ok := false
+    if (status = 200) {
+        try {
+            o := JSON.parse(txt, false, false)
+            if o.HasOwnProp("embeddings") {
+                for it in o.embeddings
+                    pageState.allEmbeddings.Push(it)
+                ok := true
+            }
+        } catch as e {
+            LogDebug("EmbeddingsBatchGeminiAsync page parse error: " . e.Message)
+        }
+    } else {
+        LogDebug("EmbeddingsBatchGeminiAsync page HTTP status=" . status . " body=" . SubStr(txt, 1, 300))
+    }
+    if !ok
+        pageState.failed := true
+    LogDebug("EmbeddingsBatchGeminiAsync page " . pageState.idx . "/" . pageState.pages.Length . " ok=" . ok .
+        " accumulated=" . pageState.allEmbeddings.Length)
+    __EmbeddingsBatchGeminiNextPage(pageState)
+}
+
+__EmbeddingsBatchGeminiPage(cfg, inputTexts, callback) {
     headers := ProviderHeaders(cfg)
     model := cfg.Get("embedModel", "text-embedding-004")
     key := cfg.Get("apiKey", "")
@@ -1387,7 +1446,7 @@ VS_RemoveDoc(store, path) {
         if (it.path != path)
             newItems.Push(it)
     store.items := newItems
-    store.docs.Delete(path)
+    store.docs.DeleteProp(path)
 }
 
 VS_ListDocs(store) {
@@ -2053,7 +2112,7 @@ __IngestPE_Tick() {
             LogDebug("PE finalize save error: " e.Message)
         }
         if st.HasOwnProp("done")
-            try st.done(true)
+            try (st.done)(true)
         gPE_State := {}
         return
     }
@@ -2186,7 +2245,7 @@ __REV_DoNext() {
         try ok := VS_Save(st.store)
         LogDebug("Revectorize: done ok=" (ok?"1":"0"))
         if st.HasOwnProp("done")
-            try st.done(ok)
+            try (st.done)(ok)
         gREV_State := {}
         return
     }
@@ -2290,7 +2349,7 @@ __PEDir_Next() {
     if (st.i > st.files.Length) {
         LogDebug("IngestPEDir done")
         if st.HasOwnProp("done")
-            try st.done(true)
+            try (st.done)(true)
         gPEDir_State := {}
         return
     }

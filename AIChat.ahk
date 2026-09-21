@@ -41,11 +41,14 @@ AIChat_Open() {
 AIChat_InitUI(gui) {
     global chatRe, chatInput
 
-    chatRe := RichEdit(gui, "x0 y0 w600 h600", True)
+    reindexBtn := gui.AddButton("x480 y5 w110 h22", "Re-index All")
+    reindexBtn.OnEvent("Click", (*) => ReindexAllFiles())
+
+    chatRe := RichEdit(gui, "x0 y30 w600 h570", True)
     chatRe.SetReadOnly(true)
     chatRe.WordWrap(true)
 	chatRe.ShowScrollBar(0)
-	
+
 	gui.OnEvent("Size", (thisGui, minMax, width, height) => chatRe.Move(, , width))
 	
 	; Set default font here
